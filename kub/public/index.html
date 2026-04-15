@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="ru">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Kub Dash</title>
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <header class="app-bar" role="banner">
+      <span class="brand">Kub Dash</span>
+      <span class="player-tag" id="player-tag" title="Текущий игрок">Игрок: —</span>
+      <span class="points-display" id="points-display" title="Очки за прохождение уровня и покупки">Очки: 0</span>
+      <div class="promo-wrap">
+        <label class="promo-label" for="promo-input">Код</label>
+        <input type="text" id="promo-input" class="promo-input" autocomplete="off" spellcheck="false" maxlength="32" />
+        <button type="button" id="promo-submit" class="bar-btn promo-btn">Ок</button>
+        <span id="promo-feedback" class="promo-feedback" aria-live="polite"></span>
+      </div>
+    </header>
+    <div id="wrap">
+      <canvas id="game" width="1100" height="620" aria-label="Игра"></canvas>
+      <div id="hud">
+        <span id="hint"
+          >Куб: пробел / ЛКМ — прыжок · корабль: удерживай пробел или ЛКМ — вверх · Ctrl / ПКМ — выстрел · финиш 2000 м</span
+        >
+      </div>
+      <div id="mobile-controls" class="mobile-controls hidden" aria-hidden="true">
+        <button type="button" id="mobile-jump" class="mobile-btn mobile-btn-jump">Прыжок</button>
+        <button type="button" id="mobile-shoot" class="mobile-btn mobile-btn-shoot">Выстрел</button>
+      </div>
+
+      <div id="main-menu-overlay" class="screen-overlay" role="dialog" aria-modal="true" aria-labelledby="main-menu-title">
+        <div class="panel panel-wide main-menu-panel">
+          <h1 id="main-menu-title">Kub Dash</h1>
+          <p class="main-menu-sub">Выберите действие</p>
+          <div class="main-menu-actions">
+            <button type="button" id="btn-mm-new" class="bar-btn menu-main-btn">Новая игра</button>
+            <button type="button" id="btn-mm-skins" class="bar-btn menu-main-btn">Скины</button>
+            <button type="button" id="btn-mm-records" class="bar-btn menu-main-btn">Мои рекорды</button>
+          </div>
+          <p class="name-row">
+            <button type="button" id="btn-change-name" class="btn-secondary btn-inline">Сменить имя</button>
+          </p>
+        </div>
+      </div>
+
+      <div id="name-overlay" class="screen-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="name-title">
+        <div class="panel panel-wide">
+          <h2 id="name-title">Как вас зовут?</h2>
+          <p class="name-hint">Если имя уже есть на сервере — нужен пароль. Если нет — будет создан новый аккаунт.</p>
+          <input type="text" id="name-input" class="name-input" maxlength="24" placeholder="" autocomplete="username" />
+          <input
+            type="password"
+            id="name-password"
+            class="name-input"
+            maxlength="64"
+            placeholder="Пароль (минимум 4 символа)"
+            autocomplete="current-password"
+          />
+          <p id="name-status" class="name-status" aria-live="polite"></p>
+          <p class="name-actions">
+            <button type="button" id="name-ok" class="bar-btn">Играть</button>
+            <button type="button" id="name-cancel" class="btn-secondary">Отмена</button>
+          </p>
+        </div>
+      </div>
+
+      <div id="records-overlay" class="screen-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="records-title">
+        <div class="panel panel-wide">
+          <h2 id="records-title">Мои рекорды</h2>
+          <ol id="records-list" class="leaderboard"></ol>
+          <p class="records-footer">
+            <button type="button" id="records-close" class="btn-secondary">Закрыть</button>
+          </p>
+        </div>
+      </div>
+
+      <div id="overlay" class="screen-overlay hidden" role="dialog" aria-labelledby="go-title">
+        <div class="panel panel-wide">
+          <h1 id="go-title">Game Over</h1>
+          <div id="run-stats" class="run-stats"></div>
+          <h2 class="lb-title">Таблица лидеров</h2>
+          <ol id="leaderboard" class="leaderboard"></ol>
+          <p id="go-sub" class="hint-restart">Enter — новая попытка, или кнопки ниже</p>
+          <div class="end-game-actions">
+            <button type="button" id="btn-new-game" class="bar-btn">Новая игра</button>
+            <button type="button" id="btn-to-menu" class="btn-secondary">В главное меню</button>
+            <button type="button" id="btn-toggle-overlay" class="btn-secondary">Скрыть окно</button>
+          </div>
+        </div>
+      </div>
+      <button type="button" id="btn-show-overlay" class="btn-show-overlay hidden">Показать результат</button>
+    </div>
+    <div id="skins-overlay" class="skins-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="skins-title">
+      <div class="panel panel-wide skins-panel">
+        <h2 id="skins-title">Скины</h2>
+        <p class="skins-hint">
+          Очки за прохождение уровня (2000 м): <strong>5</strong>. Скин: <strong>20</strong> очков. Покупка
+          очков за рубли — позже (5 очков ≈ 1 ₽).
+        </p>
+        <div id="skins-list" class="skins-list"></div>
+        <p class="skins-footer">
+          <button type="button" id="skins-close" class="btn-secondary">Закрыть</button>
+        </p>
+      </div>
+    </div>
+    <script src="game.js" defer></script>
+  </body>
+</html>
