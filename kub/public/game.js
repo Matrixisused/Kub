@@ -13,6 +13,7 @@ const mainMenuOverlay = document.getElementById("main-menu-overlay");
 const btnMmNew = document.getElementById("btn-mm-new");
 const btnMmSkins = document.getElementById("btn-mm-skins");
 const btnMmRecords = document.getElementById("btn-mm-records");
+const btnMmAdmin = document.getElementById("btn-mm-admin");
 const btnChangeName = document.getElementById("btn-change-name");
 const nameOverlay = document.getElementById("name-overlay");
 const nameInput = document.getElementById("name-input");
@@ -36,6 +37,10 @@ const hintEl = document.getElementById("hint");
 const mobileControlsEl = document.getElementById("mobile-controls");
 const mobileJumpBtn = document.getElementById("mobile-jump");
 const mobileShootBtn = document.getElementById("mobile-shoot");
+const promoWrapEl = document.getElementById("promo-wrap");
+const adminOverlay = document.getElementById("admin-overlay");
+const adminUsersEl = document.getElementById("admin-users");
+const adminClose = document.getElementById("admin-close");
 
 /** Запланирован старт после ввода имени */
 let pendingNewGameAfterName = false;
@@ -51,21 +56,31 @@ const DIFFICULTY_EVERY_M = 200;
 const FINISH_DISTANCE_M = 2000;
 const POINTS_PER_LEVEL_CLEAR = 5;
 const SKIN_PRICE_POINTS = 20;
-const LS_POINTS = "kubdash_points_v1";
-const LS_SKINS_OWNED = "kubdash_skins_owned_v1";
-const LS_SKIN_SELECTED = "kubdash_skin_selected_v1";
 const LS_PLAYER_NAME = "kubdash_player_name_v1";
+const LS_PLAYER_PASS = "kubdash_player_pass_v1";
 
-/** Код → очки (многоразово) */
+/** Код → валюта (многоразово) */
 const PROMO_CODES = {
   "332211": 10,
 };
 let authPassword = "";
+let profileSyncChain = Promise.resolve();
 
 const SHIP_HIT_INSET = 5;
 
+/** @type {{ name: string; isAdmin: boolean; currency: number; ownedPlayerSkins: string[]; ownedLevelSkins: string[]; selectedPlayerSkin: string; selectedLevelSkin: string }} */
+let playerProfile = {
+  name: "",
+  isAdmin: false,
+  currency: 0,
+  ownedPlayerSkins: ["default"],
+  ownedLevelSkins: ["level_default"],
+  selectedPlayerSkin: "default",
+  selectedLevelSkin: "level_default",
+};
+
 /** @type {{ id: string; name: string; cost: number; cube: [string, string]; ship: [string, string] }[]} */
-const SKINS = [
+const PLAYER_SKINS = [
   {
     id: "default",
     name: "Классика",
@@ -100,6 +115,42 @@ const SKINS = [
     cost: SKIN_PRICE_POINTS,
     cube: ["#e8c547", "#fff8dc"],
     ship: ["#ffd56b", "#fff5d6"],
+  },
+];
+/** @type {{ id: string; name: string; cost: number; bgTop: string; bgBottom: string; groundLine: string; ceilingLine: string; terrainFill: string; ceilingFill: string }} */
+const LEVEL_SKINS = [
+  {
+    id: "level_default",
+    name: "Уровень: Классика",
+    cost: 0,
+    bgTop: "#2d1b4e",
+    bgBottom: "#1a0a2e",
+    groundLine: "#e0aaff",
+    ceilingLine: "#9d8cff",
+    terrainFill: "#12081f",
+    ceilingFill: "rgba(18, 8, 31, 0.92)",
+  },
+  {
+    id: "level_ice",
+    name: "Уровень: Ледяной",
+    cost: SKIN_PRICE_POINTS,
+    bgTop: "#0e2e4f",
+    bgBottom: "#091426",
+    groundLine: "#9be7ff",
+    ceilingLine: "#7cbcff",
+    terrainFill: "#071522",
+    ceilingFill: "rgba(7, 21, 34, 0.92)",
+  },
+  {
+    id: "level_lava",
+    name: "Уровень: Лавовый",
+    cost: SKIN_PRICE_POINTS,
+    bgTop: "#4b1a12",
+    bgBottom: "#210a07",
+    groundLine: "#ffb088",
+    ceilingLine: "#ff7e57",
+    terrainFill: "#1a0806",
+    ceilingFill: "rgba(26, 8, 6, 0.92)",
   },
 ];
 
@@ -140,6 +191,7 @@ const CULL_BEHIND = 700;
 let playerMode = "cube";
 let spaceKeyHeld = false;
 let mouseLeftHeld = false;
+let cubeJumpPressReady = true;
 function thrustHeld() {
   return spaceKeyHeld || mouseLeftHeld;
 }
@@ -220,29 +272,22 @@ function minComfortGapWorld() {
   return 84 + v * 0.38;
 }
 
-function loadPoints() {
-  const n = parseInt(localStorage.getItem(LS_POINTS) || "0", 10);
-  return Number.isFinite(n) ? Math.max(0, n) : 0;
-}
-
-function savePoints(p) {
-  localStorage.setItem(LS_POINTS, String(Math.max(0, p)));
-  updatePointsDisplay();
-}
-
 /** @returns {{ ok: boolean; msg: string }} */
 function redeemPromoCode(raw) {
+  if (!authPassword || !getPlayerName()) {
+    return { ok: false, msg: "Сначала войдите в аккаунт" };
+  }
   const key = String(raw ?? "")
     .trim()
     .replace(/\s+/g, "");
   if (!key) return { ok: false, msg: "Введите код" };
   const pts = PROMO_CODES[key];
   if (pts == null) return { ok: false, msg: "Неверный код" };
-  addPoints(pts);
+  setCurrency(currencyNow() + pts);
   if (skinsListEl && skinsOverlay && !skinsOverlay.classList.contains("hidden")) {
     renderSkinsPanel();
   }
-  return { ok: true, msg: `+${pts} очков` };
+  return { ok: true, msg: `+${pts} валюты` };
 }
 
 function getPlayerName() {
@@ -309,6 +354,42 @@ async function fetchMyRecords(name, limit = 15) {
   return Array.isArray(data.records) ? data.records : [];
 }
 
+async function fetchAdminUsers() {
+  const data = await apiJson("/api/admin/users", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ name: getPlayerName(), password: authPassword }),
+  });
+  return Array.isArray(data.users) ? data.users : [];
+}
+
+async function adminSetCurrency(targetName, currency) {
+  await apiJson("/api/admin/user/currency", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      name: getPlayerName(),
+      password: authPassword,
+      targetName,
+      currency,
+    }),
+  });
+}
+
+async function adminUnlockSkins(targetName) {
+  await apiJson("/api/admin/user/unlock-skins", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      name: getPlayerName(),
+      password: authPassword,
+      targetName,
+      playerSkins: PLAYER_SKINS.map((s) => s.id),
+      levelSkins: LEVEL_SKINS.map((s) => s.id),
+    }),
+  });
+}
+
 function setPlayerNameLocal(raw) {
   const s = normalizePlayerName(raw);
   if (!s) return false;
@@ -369,6 +450,9 @@ async function confirmNameDialog() {
     const result = await authLoginOrRegister(name, password);
     setPlayerNameLocal(name);
     authPassword = password;
+    localStorage.setItem(LS_PLAYER_PASS, password);
+    if (result && result.profile) applyProfile(result.profile);
+    updatePromoVisibility();
     if (nameStatusEl) {
       nameStatusEl.textContent = result.created
         ? "Новый аккаунт создан"
@@ -395,6 +479,22 @@ function tryRequestNewGame() {
     return;
   }
   startGame();
+}
+
+async function tryAutoLogin() {
+  const name = getPlayerName();
+  const password = String(localStorage.getItem(LS_PLAYER_PASS) || "");
+  if (!name || password.length < 4) return;
+  try {
+    const result = await authLoginOrRegister(name, password);
+    authPassword = password;
+    if (result && result.profile) applyProfile(result.profile);
+    updatePromoVisibility();
+  } catch {
+    authPassword = "";
+    localStorage.removeItem(LS_PLAYER_PASS);
+    updatePromoVisibility();
+  }
 }
 
 function mainMenuOpen() {
@@ -430,9 +530,64 @@ async function renderMyRecords() {
   mine.forEach((e, i) => {
     const li = document.createElement("li");
     const tag = e.finish ? " ★" : "";
-    li.textContent = `${i + 1}. ${e.m} м — зомби: ${e.z ?? 0}${tag}`;
+    li.textContent = `${i + 1}. ${e.s ?? e.m + (e.z ?? 0) * 50} очк. — ${e.m} м — зомби: ${e.z ?? 0}${tag}`;
     recordsListEl.appendChild(li);
   });
+}
+
+async function renderAdminPanel() {
+  if (!adminUsersEl) return;
+  adminUsersEl.innerHTML = "";
+  let users = [];
+  try {
+    users = await fetchAdminUsers();
+  } catch (err) {
+    const row = document.createElement("div");
+    row.textContent = err && err.message ? err.message : "Ошибка загрузки";
+    adminUsersEl.appendChild(row);
+    return;
+  }
+  for (const u of users) {
+    const row = document.createElement("div");
+    row.className = "skin-row admin-row";
+    const info = document.createElement("div");
+    info.className = "skin-info";
+    const nameEl = document.createElement("div");
+    nameEl.className = "skin-name";
+    nameEl.textContent = `${u.name}${u.isAdmin ? " (admin)" : ""}`;
+    const meta = document.createElement("div");
+    meta.className = "skin-meta";
+    meta.textContent = `Валюта: ${u.currency}`;
+    info.appendChild(nameEl);
+    info.appendChild(meta);
+    const controls = document.createElement("div");
+    controls.className = "admin-controls";
+    const input = document.createElement("input");
+    input.type = "number";
+    input.min = "0";
+    input.value = String(u.currency);
+    const setBtn = document.createElement("button");
+    setBtn.type = "button";
+    setBtn.textContent = "Сменить валюту";
+    setBtn.onclick = async () => {
+      const next = Math.max(0, parseInt(input.value || "0", 10) || 0);
+      await adminSetCurrency(u.name, next);
+      await renderAdminPanel();
+    };
+    const unlockBtn = document.createElement("button");
+    unlockBtn.type = "button";
+    unlockBtn.textContent = "Открыть скины";
+    unlockBtn.onclick = async () => {
+      await adminUnlockSkins(u.name);
+      await renderAdminPanel();
+    };
+    controls.appendChild(input);
+    controls.appendChild(setBtn);
+    controls.appendChild(unlockBtn);
+    row.appendChild(info);
+    row.appendChild(controls);
+    adminUsersEl.appendChild(row);
+  }
 }
 
 let promoFeedbackTimer = 0;
@@ -448,81 +603,149 @@ function showPromoFeedback(text, ok) {
 }
 
 function applyPromoFromInput() {
+  if (!authPassword || !getPlayerName()) {
+    showPromoFeedback("Сначала войдите в аккаунт", false);
+    return;
+  }
   const el = document.getElementById("promo-input");
   const r = redeemPromoCode(el ? el.value : "");
   showPromoFeedback(r.msg, r.ok);
   if (r.ok && el) el.value = "";
 }
 
-function addPoints(n) {
-  savePoints(loadPoints() + n);
+function currencyNow() {
+  return Math.max(0, Math.floor(playerProfile.currency || 0));
 }
 
 function updatePointsDisplay() {
-  if (pointsDisplayEl) pointsDisplayEl.textContent = `Очки: ${loadPoints()}`;
+  if (pointsDisplayEl) pointsDisplayEl.textContent = `Валюта: ${currencyNow()}`;
 }
 
-function loadOwnedSkins() {
-  try {
-    const raw = localStorage.getItem(LS_SKINS_OWNED);
-    if (!raw) return new Set(["default"]);
-    const arr = JSON.parse(raw);
-    if (!Array.isArray(arr) || arr.length === 0) return new Set(["default"]);
-    const s = new Set(arr);
-    s.add("default");
-    return s;
-  } catch {
-    return new Set(["default"]);
+async function pushPlayerState() {
+  if (!authPassword || !getPlayerName()) return;
+  const payload = {
+    name: getPlayerName(),
+    password: authPassword,
+    currency: currencyNow(),
+    ownedPlayerSkins: playerProfile.ownedPlayerSkins || ["default"],
+    ownedLevelSkins: playerProfile.ownedLevelSkins || ["level_default"],
+    selectedPlayerSkin: playerProfile.selectedPlayerSkin || "default",
+    selectedLevelSkin: playerProfile.selectedLevelSkin || "level_default",
+  };
+  const data = await apiJson("/api/player/state", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (data && data.profile) applyProfile(data.profile);
+}
+
+function queueProfileSync() {
+  if (!authPassword || !getPlayerName()) return Promise.resolve();
+  profileSyncChain = profileSyncChain
+    .then(() => pushPlayerState())
+    .catch(() => {});
+  return profileSyncChain;
+}
+
+function applyProfile(profile) {
+  playerProfile = {
+    name: profile && profile.name ? String(profile.name) : getPlayerName(),
+    isAdmin: !!(profile && profile.isAdmin),
+    currency: Math.max(0, Math.floor((profile && profile.currency) || 0)),
+    ownedPlayerSkins: Array.isArray(profile && profile.ownedPlayerSkins)
+      ? [...new Set([...profile.ownedPlayerSkins, "default"])]
+      : ["default"],
+    ownedLevelSkins: Array.isArray(profile && profile.ownedLevelSkins)
+      ? [...new Set([...profile.ownedLevelSkins, "level_default"])]
+      : ["level_default"],
+    selectedPlayerSkin: (profile && profile.selectedPlayerSkin) || "default",
+    selectedLevelSkin: (profile && profile.selectedLevelSkin) || "level_default",
+  };
+  if (!playerProfile.ownedPlayerSkins.includes(playerProfile.selectedPlayerSkin)) {
+    playerProfile.selectedPlayerSkin = "default";
   }
+  if (!playerProfile.ownedLevelSkins.includes(playerProfile.selectedLevelSkin)) {
+    playerProfile.selectedLevelSkin = "level_default";
+  }
+  updatePointsDisplay();
+  updateAdminButtonVisibility();
 }
 
-function saveOwnedSkins(set) {
-  localStorage.setItem(LS_SKINS_OWNED, JSON.stringify([...set]));
+function setCurrency(value, sync = true) {
+  playerProfile.currency = Math.max(0, Math.floor(value));
+  updatePointsDisplay();
+  if (sync) queueProfileSync();
 }
 
-function getSkinById(id) {
-  return SKINS.find((s) => s.id === id) || SKINS[0];
+function getPlayerSkinById(id) {
+  return PLAYER_SKINS.find((s) => s.id === id) || PLAYER_SKINS[0];
+}
+
+function getLevelSkinById(id) {
+  return LEVEL_SKINS.find((s) => s.id === id) || LEVEL_SKINS[0];
 }
 
 function getCurrentSkin() {
-  const sel = localStorage.getItem(LS_SKIN_SELECTED) || "default";
-  const owned = loadOwnedSkins();
-  if (!owned.has(sel)) return getSkinById("default");
-  return getSkinById(sel);
+  return getPlayerSkinById(playerProfile.selectedPlayerSkin || "default");
 }
 
-function buySkin(id) {
-  const s = getSkinById(id);
+function getCurrentLevelSkin() {
+  return getLevelSkinById(playerProfile.selectedLevelSkin || "level_default");
+}
+
+function updateAdminButtonVisibility() {
+  if (btnMmAdmin) btnMmAdmin.classList.toggle("hidden", !playerProfile.isAdmin);
+}
+
+function updatePromoVisibility() {
+  if (!promoWrapEl) return;
+  promoWrapEl.classList.toggle("hidden", !authPassword || !getPlayerName());
+}
+
+function buySkin(type, id) {
+  const list = type === "level" ? LEVEL_SKINS : PLAYER_SKINS;
+  const s = list.find((x) => x.id === id);
   if (!s || s.cost <= 0) return;
-  const owned = loadOwnedSkins();
+  const keyOwned = type === "level" ? "ownedLevelSkins" : "ownedPlayerSkins";
+  const keySelected = type === "level" ? "selectedLevelSkin" : "selectedPlayerSkin";
+  const owned = new Set(playerProfile[keyOwned] || []);
   if (owned.has(id)) return;
-  const pts = loadPoints();
-  if (pts < s.cost) return;
-  savePoints(pts - s.cost);
+  const cur = currencyNow();
+  if (cur < s.cost) return;
+  playerProfile.currency = cur - s.cost;
   owned.add(id);
-  saveOwnedSkins(owned);
-  localStorage.setItem(LS_SKIN_SELECTED, id);
+  playerProfile[keyOwned] = [...owned];
+  playerProfile[keySelected] = id;
+  updatePointsDisplay();
+  queueProfileSync();
   renderSkinsPanel();
 }
 
-function equipSkin(id) {
-  if (!loadOwnedSkins().has(id)) return;
-  localStorage.setItem(LS_SKIN_SELECTED, id);
+function equipSkin(type, id) {
+  const keyOwned = type === "level" ? "ownedLevelSkins" : "ownedPlayerSkins";
+  const keySelected = type === "level" ? "selectedLevelSkin" : "selectedPlayerSkin";
+  if (!(playerProfile[keyOwned] || []).includes(id)) return;
+  playerProfile[keySelected] = id;
+  queueProfileSync();
   renderSkinsPanel();
 }
 
-function renderSkinsPanel() {
-  if (!skinsListEl) return;
-  const pts = loadPoints();
-  const owned = loadOwnedSkins();
-  const selected = localStorage.getItem(LS_SKIN_SELECTED) || "default";
-  skinsListEl.innerHTML = "";
-  for (const s of SKINS) {
+function renderSkinSection(title, type, list, ownedSet, selectedId) {
+  const wrap = document.createElement("div");
+  const sectionTitle = document.createElement("h3");
+  sectionTitle.textContent = title;
+  wrap.appendChild(sectionTitle);
+  for (const s of list) {
     const row = document.createElement("div");
     row.className = "skin-row";
     const sw = document.createElement("span");
     sw.className = "skin-swatch";
-    sw.style.background = `linear-gradient(135deg, ${s.cube[0]}, ${s.ship[0]})`;
+    if (type === "level") {
+      sw.style.background = `linear-gradient(135deg, ${s.bgTop}, ${s.groundLine})`;
+    } else {
+      sw.style.background = `linear-gradient(135deg, ${s.cube[0]}, ${s.ship[0]})`;
+    }
     const info = document.createElement("div");
     info.className = "skin-info";
     const nameEl = document.createElement("div");
@@ -530,11 +753,11 @@ function renderSkinsPanel() {
     nameEl.textContent = s.name;
     const meta = document.createElement("div");
     meta.className = "skin-meta";
-    const isOwned = owned.has(s.id);
+    const isOwned = ownedSet.has(s.id);
     if (s.cost > 0) {
       meta.textContent = isOwned
-        ? `Куплено · ${s.cost} очк.`
-        : `Цена: ${s.cost} очк.`;
+        ? `Куплено · ${s.cost} валюты`
+        : `Цена: ${s.cost} валюты`;
     } else {
       meta.textContent = "Бесплатно";
     }
@@ -544,28 +767,52 @@ function renderSkinsPanel() {
     actions.className = "skin-actions";
     const btn = document.createElement("button");
     btn.type = "button";
-    if (s.id === selected) {
+    if (s.id === selectedId) {
       btn.textContent = "Выбрано";
       btn.disabled = true;
     } else if (isOwned) {
       btn.textContent = "Надеть";
-      btn.onclick = () => equipSkin(s.id);
+      btn.onclick = () => equipSkin(type, s.id);
     } else if (s.cost <= 0) {
       btn.textContent = "Надеть";
-      btn.onclick = () => equipSkin(s.id);
-    } else if (pts >= s.cost) {
+      btn.onclick = () => equipSkin(type, s.id);
+    } else if (currencyNow() >= s.cost) {
       btn.textContent = `Купить за ${s.cost}`;
-      btn.onclick = () => buySkin(s.id);
+      btn.onclick = () => buySkin(type, s.id);
     } else {
-      btn.textContent = `Нужно ${s.cost} очк.`;
+      btn.textContent = `Нужно ${s.cost} валюты`;
       btn.disabled = true;
     }
     actions.appendChild(btn);
     row.appendChild(sw);
     row.appendChild(info);
     row.appendChild(actions);
-    skinsListEl.appendChild(row);
+    wrap.appendChild(row);
   }
+  return wrap;
+}
+
+function renderSkinsPanel() {
+  if (!skinsListEl) return;
+  skinsListEl.innerHTML = "";
+  skinsListEl.appendChild(
+    renderSkinSection(
+      "Скин игрока",
+      "player",
+      PLAYER_SKINS,
+      new Set(playerProfile.ownedPlayerSkins || ["default"]),
+      playerProfile.selectedPlayerSkin || "default"
+    )
+  );
+  skinsListEl.appendChild(
+    renderSkinSection(
+      "Внешний вид уровня",
+      "level",
+      LEVEL_SKINS,
+      new Set(playerProfile.ownedLevelSkins || ["level_default"]),
+      playerProfile.selectedLevelSkin || "level_default"
+    )
+  );
 }
 
 function skinsOverlayOpen() {
@@ -574,7 +821,8 @@ function skinsOverlayOpen() {
 
 function updateMobileControlsVisibility() {
   if (!IS_MOBILE_INPUT || !mobileControlsEl) return;
-  const showControls = state === "playing" && !skinsOverlayOpen() && !nameOverlayOpen();
+  const adminOpen = adminOverlay && !adminOverlay.classList.contains("hidden");
+  const showControls = state === "playing" && !skinsOverlayOpen() && !nameOverlayOpen() && !adminOpen;
   mobileControlsEl.classList.toggle("hidden", !showControls);
   if (mobileShootBtn) {
     const hideShoot = !showControls || playerMode !== "ship";
@@ -603,6 +851,7 @@ function toggleEndOverlay() {
 function goToMenu() {
   state = "menu";
   if (skinsOverlay) skinsOverlay.classList.add("hidden");
+  if (adminOverlay) adminOverlay.classList.add("hidden");
   if (nameOverlay) nameOverlay.classList.add("hidden");
   if (recordsOverlay) recordsOverlay.classList.add("hidden");
   pendingNewGameAfterName = false;
@@ -632,6 +881,7 @@ function goToMenu() {
   spawnPhase = "cube";
   shipChunksLeft = 0;
   updateMobileControlsVisibility();
+  updatePromoVisibility();
 }
 
 function startGame() {
@@ -708,15 +958,18 @@ function obstacleHitsPlayer(o) {
 }
 
 function spawnLadder(startX) {
-  const steps = 5 + Math.floor(rand(0, 3));
+  const steps = 4 + Math.floor(rand(0, 3));
   const platH = 15;
-  const platW = 72;
-  const stepDx = 74;
+  const platW = 86;
+  const stepDx = 68;
+  const risePx = 24;
+  const riseEvery = 2;
   let x = startX;
   for (let i = 0; i < steps; i++) {
     const gx = x + platW * 0.5;
     const gy = groundYAt(gx);
-    const yTop = gy - 28 - i * 34;
+    const level = Math.floor(i / riseEvery);
+    const yTop = gy - 24 - level * risePx;
     obstacles.push({
       type: "box",
       x,
@@ -729,7 +982,7 @@ function spawnLadder(startX) {
     x += stepDx;
   }
   lastSpawnEndX = x + 40;
-  lastSpawnMeta = { w: steps * stepDx, h: 44 };
+  lastSpawnMeta = { w: steps * stepDx, h: risePx * Math.ceil(steps / riseEvery) };
 }
 
 function spawnMultiLevelSpikes(startX) {
@@ -993,18 +1246,22 @@ function spawnAhead() {
     }
 
     const roll = Math.random();
-    if (roll < 0.08) {
+    const tier = difficultyTier();
+    const multiLevelChance = tier === 0 ? 0.04 : 0.08;
+    const ladderChance = tier === 0 ? 0.12 : 0.16;
+    if (roll < multiLevelChance) {
       spawnMultiLevelSpikes(x);
       continue;
     }
-    if (roll < 0.16) {
+    if (roll < ladderChance) {
       spawnLadder(x);
       continue;
     }
 
     const hUnit = Math.random() < 0.5 ? PLAYER_H : PLAYER_H * 2;
+    const spikeChance = tier === 0 ? 0.72 : 0.55;
 
-    if (roll < 0.55) {
+    if (roll < spikeChance) {
       const sw = rand(40, 56);
       obstacles.push({
         type: "spike",
@@ -1223,7 +1480,8 @@ function renderLeaderboardRows(rows) {
       return;
     }
     const tag = row.e.finish ? " ★" : "";
-    li.textContent = `${row.rank}. ${row.e.n || "—"} — ${row.e.m} м — зомби: ${row.e.z ?? 0}${tag}`;
+    const score = row.e.s ?? Number(row.e.m || 0) + Number(row.e.z || 0) * 50;
+    li.textContent = `${row.rank}. ${row.e.n || "—"} — ${score} очк. (${row.e.m} м, зомби: ${row.e.z ?? 0})${tag}`;
     leaderboardEl.appendChild(li);
   });
 }
@@ -1257,15 +1515,17 @@ function showGameOverUI() {
   if (goSubEl) goSubEl.textContent = restartHintText();
 
   const m = Math.floor(metersNow());
+  const score = m + zombiesKilledThisRun * 50;
   const rec = {
     m,
     z: zombiesKilledThisRun,
+    s: score,
     t: Date.now(),
     n: getPlayerName() || "—",
   };
   postRunRecord(rec).then(() => renderTopLeaderboard(200, rec));
 
-  runStatsEl.innerHTML = `Дистанция: <strong>${m}</strong> м<br />Зомби сбито: <strong>${zombiesKilledThisRun}</strong><br />Скорость (текущий участок): <strong>${Math.round(currentScrollSpeed())}</strong> px/s · уровень сложности: <strong>${difficultyTier()}</strong> (каждые ${DIFFICULTY_EVERY_M} м)`;
+  runStatsEl.innerHTML = `Счёт: <strong>${score}</strong> очк.<br />Дистанция: <strong>${m}</strong> м<br />Зомби сбито: <strong>${zombiesKilledThisRun}</strong><br />Скорость (текущий участок): <strong>${Math.round(currentScrollSpeed())}</strong> px/s · уровень сложности: <strong>${difficultyTier()}</strong> (каждые ${DIFFICULTY_EVERY_M} м)`;
 
   renderTopLeaderboard(200, rec);
 }
@@ -1278,16 +1538,18 @@ function showWinUI() {
       : "Enter, «Новая игра» или «В главное меню» — пробел и ЛКМ не перезапускают";
 
   const m = Math.max(FINISH_DISTANCE_M, Math.floor(metersNow()));
+  const score = m + zombiesKilledThisRun * 50;
   const rec = {
     m,
     z: zombiesKilledThisRun,
+    s: score,
     t: Date.now(),
     finish: true,
     n: getPlayerName() || "—",
   };
   postRunRecord(rec).then(() => renderTopLeaderboard(200, rec));
 
-  runStatsEl.innerHTML = `Пройдено: <strong>${FINISH_DISTANCE_M}</strong> м<br />Зомби сбито: <strong>${zombiesKilledThisRun}</strong><br />Скорость на финише: <strong>${Math.round(currentScrollSpeed())}</strong> px/s<br />Начислено: <strong>+${POINTS_PER_LEVEL_CLEAR}</strong> очков · всего очков: <strong>${loadPoints()}</strong>`;
+  runStatsEl.innerHTML = `Счёт: <strong>${score}</strong> очк.<br />Пройдено: <strong>${FINISH_DISTANCE_M}</strong> м<br />Зомби сбито: <strong>${zombiesKilledThisRun}</strong><br />Скорость на финише: <strong>${Math.round(currentScrollSpeed())}</strong> px/s<br />Начислено: <strong>+${POINTS_PER_LEVEL_CLEAR}</strong> валюты · всего валюты: <strong>${currencyNow()}</strong>`;
 
   renderTopLeaderboard(200, rec);
 }
@@ -1296,7 +1558,7 @@ function win() {
   cameraScroll = FINISH_DISTANCE_M * METER_SCALE;
   state = "won";
   if (mainMenuOverlay) mainMenuOverlay.classList.add("hidden");
-  addPoints(POINTS_PER_LEVEL_CLEAR);
+  setCurrency(currencyNow() + POINTS_PER_LEVEL_CLEAR);
   showWinUI();
   showEndOverlay();
   updateMobileControlsVisibility();
@@ -1533,9 +1795,10 @@ function update(dt) {
 }
 
 function drawBackground() {
+  const levelSkin = getCurrentLevelSkin();
   const g = ctx.createLinearGradient(0, 0, 0, H);
-  g.addColorStop(0, "#2d1b4e");
-  g.addColorStop(1, "#1a0a2e");
+  g.addColorStop(0, levelSkin.bgTop);
+  g.addColorStop(1, levelSkin.bgBottom);
   ctx.fillStyle = g;
   ctx.fillRect(0, 0, W, H);
 
@@ -1562,10 +1825,11 @@ function sampleTerrainLine(wxStart, step, fn) {
 }
 
 function drawTerrain() {
+  const levelSkin = getCurrentLevelSkin();
   const step = 4;
   ctx.lineWidth = 3;
-  ctx.strokeStyle = "#e0aaff";
-  ctx.fillStyle = "#12081f";
+  ctx.strokeStyle = levelSkin.groundLine;
+  ctx.fillStyle = levelSkin.terrainFill;
   ctx.beginPath();
   sampleTerrainLine(0, step, groundYAt);
   ctx.lineTo(W, H);
@@ -1576,10 +1840,10 @@ function drawTerrain() {
 
   ctx.beginPath();
   sampleTerrainLine(0, step, ceilingYAt);
-  ctx.strokeStyle = "#9d8cff";
+  ctx.strokeStyle = levelSkin.ceilingLine;
   ctx.stroke();
 
-  ctx.fillStyle = "rgba(18, 8, 31, 0.92)";
+  ctx.fillStyle = levelSkin.ceilingFill;
   ctx.beginPath();
   sampleTerrainLine(0, step, ceilingYAt);
   ctx.lineTo(W, 0);
@@ -1821,6 +2085,12 @@ function jumpCube(now) {
   }
 }
 
+function tryCubeJumpOnPress(now) {
+  if (!cubeJumpPressReady) return;
+  cubeJumpPressReady = false;
+  jumpCube(now);
+}
+
 window.addEventListener("keydown", (e) => {
   if ((e.code === "KeyH" || e.key === "h" || e.key === "H") && (state === "gameover" || state === "won")) {
     e.preventDefault();
@@ -1851,7 +2121,7 @@ window.addEventListener("keydown", (e) => {
     if (state === "gameover" || state === "won") return;
     spaceKeyHeld = true;
     if (playerMode === "cube" && !e.repeat) {
-      jumpCube(performance.now());
+      tryCubeJumpOnPress(performance.now());
     }
   }
   if ((e.code === "ControlLeft" || e.code === "ControlRight") && !e.repeat) {
@@ -1864,6 +2134,7 @@ window.addEventListener("keyup", (e) => {
   if (e.code === "Space" || e.key === " ") {
     e.preventDefault();
     spaceKeyHeld = false;
+    cubeJumpPressReady = true;
   }
 });
 
@@ -1888,12 +2159,15 @@ canvas.addEventListener("mousedown", (e) => {
   if (state !== "playing") return;
   mouseLeftHeld = true;
   if (playerMode === "cube") {
-    jumpCube(performance.now());
+    tryCubeJumpOnPress(performance.now());
   }
 });
 
 window.addEventListener("mouseup", (e) => {
-  if (e.button === 0) mouseLeftHeld = false;
+  if (e.button === 0) {
+    mouseLeftHeld = false;
+    cubeJumpPressReady = true;
+  }
 });
 
 const promoSubmit = document.getElementById("promo-submit");
@@ -1916,6 +2190,14 @@ if (btnMmRecords) {
     updateMobileControlsVisibility();
   });
 }
+if (btnMmAdmin) {
+  btnMmAdmin.addEventListener("click", async () => {
+    if (!adminOverlay) return;
+    adminOverlay.classList.remove("hidden");
+    await renderAdminPanel();
+    updateMobileControlsVisibility();
+  });
+}
 if (recordsClose && recordsOverlay) {
   recordsClose.addEventListener("click", () => {
     recordsOverlay.classList.add("hidden");
@@ -1925,6 +2207,9 @@ if (recordsClose && recordsOverlay) {
 if (btnChangeName) {
   btnChangeName.addEventListener("click", () => {
     pendingNewGameAfterName = false;
+    authPassword = "";
+    localStorage.removeItem(LS_PLAYER_PASS);
+    updatePromoVisibility();
     openNameOverlay();
   });
 }
@@ -1935,6 +2220,12 @@ if (nameCancel) {
 if (skinsClose && skinsOverlay) {
   skinsClose.addEventListener("click", () => {
     skinsOverlay.classList.add("hidden");
+    updateMobileControlsVisibility();
+  });
+}
+if (adminClose && adminOverlay) {
+  adminClose.addEventListener("click", () => {
+    adminOverlay.classList.add("hidden");
     updateMobileControlsVisibility();
   });
 }
@@ -1980,6 +2271,7 @@ if (mobileJumpBtn) {
     e.preventDefault();
     mouseLeftHeld = false;
     spaceKeyHeld = false;
+    cubeJumpPressReady = true;
   };
   mobileJumpBtn.addEventListener("pointerdown", jumpDown);
   mobileJumpBtn.addEventListener("pointerup", jumpUp);
@@ -1994,8 +2286,26 @@ if (mobileShootBtn) {
   });
 }
 
+window.addEventListener("beforeunload", () => {
+  if (!authPassword || !getPlayerName() || !navigator.sendBeacon) return;
+  const payload = JSON.stringify({
+    name: getPlayerName(),
+    password: authPassword,
+    currency: currencyNow(),
+    ownedPlayerSkins: playerProfile.ownedPlayerSkins || ["default"],
+    ownedLevelSkins: playerProfile.ownedLevelSkins || ["level_default"],
+    selectedPlayerSkin: playerProfile.selectedPlayerSkin || "default",
+    selectedLevelSkin: playerProfile.selectedLevelSkin || "level_default",
+  });
+  const blob = new Blob([payload], { type: "application/json" });
+  navigator.sendBeacon("/api/player/state", blob);
+});
+
 updatePointsDisplay();
 updatePlayerTagDisplay();
+updateAdminButtonVisibility();
+updatePromoVisibility();
 goToMenu();
+tryAutoLogin();
 updateMobileControlsVisibility();
 requestAnimationFrame(loop);

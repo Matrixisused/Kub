@@ -10,13 +10,7 @@
     <header class="app-bar" role="banner">
       <span class="brand">Kub Dash</span>
       <span class="player-tag" id="player-tag" title="Текущий игрок">Игрок: —</span>
-      <span class="points-display" id="points-display" title="Очки за прохождение уровня и покупки">Очки: 0</span>
-      <div class="promo-wrap">
-        <label class="promo-label" for="promo-input">Код</label>
-        <input type="text" id="promo-input" class="promo-input" autocomplete="off" spellcheck="false" maxlength="32" />
-        <button type="button" id="promo-submit" class="bar-btn promo-btn">Ок</button>
-        <span id="promo-feedback" class="promo-feedback" aria-live="polite"></span>
-      </div>
+      <span class="points-display" id="points-display" title="Валюта аккаунта">Валюта: 0</span>
     </header>
     <div id="wrap">
       <canvas id="game" width="1100" height="620" aria-label="Игра"></canvas>
@@ -38,6 +32,13 @@
             <button type="button" id="btn-mm-new" class="bar-btn menu-main-btn">Новая игра</button>
             <button type="button" id="btn-mm-skins" class="bar-btn menu-main-btn">Скины</button>
             <button type="button" id="btn-mm-records" class="bar-btn menu-main-btn">Мои рекорды</button>
+            <button type="button" id="btn-mm-admin" class="bar-btn menu-main-btn hidden">Админ-панель</button>
+          </div>
+          <div id="promo-wrap" class="promo-wrap menu-promo hidden">
+            <label class="promo-label" for="promo-input">Ввести код</label>
+            <input type="text" id="promo-input" class="promo-input" autocomplete="off" spellcheck="false" maxlength="32" />
+            <button type="button" id="promo-submit" class="bar-btn promo-btn">Ок</button>
+            <span id="promo-feedback" class="promo-feedback" aria-live="polite"></span>
           </div>
           <p class="name-row">
             <button type="button" id="btn-change-name" class="btn-secondary btn-inline">Сменить имя</button>
@@ -96,12 +97,20 @@
       <div class="panel panel-wide skins-panel">
         <h2 id="skins-title">Скины</h2>
         <p class="skins-hint">
-          Очки за прохождение уровня (2000 м): <strong>5</strong>. Скин: <strong>20</strong> очков. Покупка
-          очков за рубли — позже (5 очков ≈ 1 ₽).
+          Валюта за прохождение уровня (2000 м): <strong>5</strong>. Скин: <strong>20</strong> валюты.
         </p>
         <div id="skins-list" class="skins-list"></div>
         <p class="skins-footer">
           <button type="button" id="skins-close" class="btn-secondary">Закрыть</button>
+        </p>
+      </div>
+    </div>
+    <div id="admin-overlay" class="skins-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="admin-title">
+      <div class="panel panel-wide skins-panel">
+        <h2 id="admin-title">Админ-панель</h2>
+        <div id="admin-users" class="skins-list"></div>
+        <p class="skins-footer">
+          <button type="button" id="admin-close" class="btn-secondary">Закрыть</button>
         </p>
       </div>
     </div>
